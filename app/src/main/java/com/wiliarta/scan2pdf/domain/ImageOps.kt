@@ -53,20 +53,28 @@ object ImageOps {
                 BitmapFactory.decodeStream(stream, null, boundsOptions)
             }
 
-            val sampleSize = calculateInSampleSize(
+            var sampleSize = calculateInSampleSize(
                 boundsOptions.outWidth,
                 boundsOptions.outHeight,
                 MAX_WORKING_DIMENSION
             )
 
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            var decoded: Bitmap? = null
+            for (attempt in 0..2) {
+                try {
+                    val decodeOptions = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)
+                    }
+                    if (decoded != null) break
+                } catch (_: OutOfMemoryError) {
+                    sampleSize *= 2
+                }
             }
-
-            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: return null
+            if (decoded == null) return null
 
             val oriented = if (rotation != 0) {
                 val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
@@ -318,6 +326,24 @@ object ImageOps {
     }
 
     /**
+     * Deteksi otomatis 4 titik sudut dokumen langsung dari file menggunakan subsampling kecil (240px RGB_565)
+     * agar hanya memakai ~0.1 MB RAM dibandingkan dekode resolusi penuh (~17 MB).
+     */
+    fun detectDocumentCornersFromFile(filePath: String): CornerDetectionResult {
+        val file = File(filePath)
+        if (!file.exists()) {
+            return CornerDetectionResult(ScannedPage.defaultCorners(), isDetected = false)
+        }
+        val bmp = decodeBitmapSafely(file.absolutePath, 240)
+            ?: return CornerDetectionResult(ScannedPage.defaultCorners(), isDetected = false)
+        return try {
+            detectDocumentCornersResult(bmp)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /**
      * Deteksi otomatis 4 titik sudut dokumen dari Bitmap gambar (On-Device).
      */
     fun detectDocumentCorners(bitmap: Bitmap): List<PointNorm> {
@@ -435,7 +461,7 @@ object ImageOps {
         val success = warpMatrix.setPolyToPoly(srcPoints, 0, dstPoints, 0, 4)
         if (!success) return src
 
-        val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
         val canvas = Canvas(output)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -449,7 +475,7 @@ object ImageOps {
     fun applyFilterMode(src: Bitmap, mode: FilterMode): Bitmap {
         if (mode == FilterMode.ORIGINAL) return src
 
-        val output = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val output = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.RGB_565)
         val canvas = Canvas(output)
         canvas.drawColor(Color.WHITE)
 
@@ -553,7 +579,7 @@ object ImageOps {
             try {
                 val opts = BitmapFactory.Options().apply {
                     inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inPreferredConfig = Bitmap.Config.RGB_565
                 }
                 val bmp = BitmapFactory.decodeFile(path, opts)
                 if (bmp != null) return bmp

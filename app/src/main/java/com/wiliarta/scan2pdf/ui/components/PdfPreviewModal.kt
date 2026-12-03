@@ -111,9 +111,19 @@ fun PdfPreviewModal(
                     val count = renderer.pageCount.coerceAtLeast(1)
                     val safeIndex = currentPageIndex.coerceIn(0, count - 1)
                     val bmp = renderer.openPage(safeIndex).use { page ->
-                        val renderW = (page.width * 2).coerceIn(600, 1800)
-                        val renderH = (page.height * 2).coerceIn(800, 2400)
-                        Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888).apply {
+                        val renderW = (page.width * 2).coerceIn(600, 1400)
+                        val renderH = (page.height * 2).coerceIn(800, 1980)
+                        val targetBitmap = try {
+                            Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+                        } catch (_: OutOfMemoryError) {
+                            BitmapMemoryCache.clear()
+                            Bitmap.createBitmap(
+                                page.width.coerceAtLeast(300),
+                                page.height.coerceAtLeast(400),
+                                Bitmap.Config.ARGB_8888
+                            )
+                        }
+                        targetBitmap.apply {
                             eraseColor(AndroidColor.WHITE)
                             page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         }
@@ -140,7 +150,11 @@ fun PdfPreviewModal(
     val activeDraftPage = if (isDraftMode) draftPages!!.getOrNull(currentPageIndex.coerceIn(0, draftPages.lastIndex)) else null
 
     val draftBitmap = if (isDraftMode) {
-        rememberAsyncImageBitmap(filePath = activeDraftPage?.processedPath, inSampleSize = 1)
+        rememberAsyncImageBitmap(
+            filePath = activeDraftPage?.processedPath,
+            inSampleSize = 1,
+            maxDimensionPx = 1600
+        )
     } else null
 
     val displayImageBitmap = if (isDraftMode) draftBitmap else pdfRenderedBitmap?.asImageBitmap()

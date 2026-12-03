@@ -486,9 +486,10 @@ fun PageThumbnail(
     filePath: String?,
     modifier: Modifier = Modifier,
     inSampleSize: Int = 8,
+    maxDimensionPx: Int = 320,
     showPhoto: Boolean = false
 ) {
-    val bitmap = rememberAsyncImageBitmap(filePath, inSampleSize)
+    val bitmap = rememberAsyncImageBitmap(filePath, inSampleSize, maxDimensionPx)
     if (bitmap != null) {
         Image(
             bitmap = bitmap,

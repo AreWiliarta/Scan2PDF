@@ -52,6 +52,7 @@ object PdfStreamWriter {
         //   contentId  = 4 + i * 3
         //   imageObjId = 5 + i * 3
         val pageObjectIds = mutableListOf<Int>()
+        val reusableJpegBuffer = ByteArrayOutputStream(256 * 1024)
 
         for ((index, page) in pages.withIndex()) {
             val pageObjId = 3 + index * 3
@@ -59,21 +60,26 @@ object PdfStreamWriter {
             val imageObjId = 5 + index * 3
             pageObjectIds.add(pageObjId)
 
-            val encodedImage = encodePageJpeg(page, config.qualityTier.maxDimensionPx, config.qualityTier.jpegQuality)
+            val encodedDims = encodePageJpeg(
+                page = page,
+                maxDimPx = config.qualityTier.maxDimensionPx,
+                jpegQuality = config.qualityTier.jpegQuality,
+                outputBuffer = reusableJpegBuffer
+            )
 
             // Hitung dimensi halaman PDF (poin) dan kotak gambar
             val (pageW, pageH) = when (config.paperFormat) {
                 PaperFormat.A4 -> {
-                    if (encodedImage.width > encodedImage.height) {
+                    if (encodedDims.width > encodedDims.height) {
                         A4_HEIGHT_PT to A4_WIDTH_PT
                     } else {
                         A4_WIDTH_PT to A4_HEIGHT_PT
                     }
                 }
                 PaperFormat.PHOTO -> {
-                    val scale = A4_WIDTH_PT / max(1, encodedImage.width).toFloat()
+                    val scale = A4_WIDTH_PT / max(1, encodedDims.width).toFloat()
                     val w = A4_WIDTH_PT
-                    val h = (encodedImage.height * scale).coerceIn(200f, 1400f)
+                    val h = (encodedDims.height * scale).coerceIn(200f, 1400f)
                     w to h
                 }
             }
@@ -84,7 +90,7 @@ object PdfStreamWriter {
             val availW = pageW - 2f * marginX
             val availH = pageH - 2f * marginY
 
-            val imgAspect = encodedImage.width.toFloat() / max(1, encodedImage.height).toFloat()
+            val imgAspect = encodedDims.width.toFloat() / max(1, encodedDims.height).toFloat()
             val boxAspect = availW / max(1f, availH)
 
             val (drawW, drawH) = if (imgAspect > boxAspect) {
@@ -96,17 +102,17 @@ object PdfStreamWriter {
             val drawX = marginX + (availW - drawW) / 2f
             val drawY = marginY + (availH - drawH) / 2f
 
-            // Tulis Objek Image XObject (/DCTDecode)
+            // Tulis Objek Image XObject (/DCTDecode) langsung dari buffer terpakai ulang tanpa salinan array ganda
             offsets[imageObjId] = countingOut.bytesWritten
             writeAscii(
                 "$imageObjId 0 obj\n" +
                     "<< /Type /XObject /Subtype /Image " +
-                    "/Width ${encodedImage.width} /Height ${encodedImage.height} " +
+                    "/Width ${encodedDims.width} /Height ${encodedDims.height} " +
                     "/ColorSpace /DeviceRGB /BitsPerComponent 8 " +
-                    "/Filter /DCTDecode /Length ${encodedImage.jpegBytes.size} >>\n" +
+                    "/Filter /DCTDecode /Length ${reusableJpegBuffer.size()} >>\n" +
                     "stream\n"
             )
-            countingOut.write(encodedImage.jpegBytes)
+            reusableJpegBuffer.writeTo(countingOut)
             writeAscii("\nendstream\nendobj\n")
 
             // Tulis Objek Content Stream untuk merender gambar ke kanvas halaman
@@ -172,13 +178,17 @@ object PdfStreamWriter {
         countingOut.flush()
     }
 
-    private data class EncodedPageData(
-        val jpegBytes: ByteArray,
+    private data class EncodedPageDims(
         val width: Int,
         val height: Int
     )
 
-    private fun encodePageJpeg(page: ScannedPage, maxDimPx: Int, jpegQuality: Int): EncodedPageData {
+    private fun encodePageJpeg(
+        page: ScannedPage,
+        maxDimPx: Int,
+        jpegQuality: Int,
+        outputBuffer: ByteArrayOutputStream
+    ): EncodedPageDims {
         val file = File(page.processedPath).takeIf { it.exists() } ?: File(page.sourcePath)
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
@@ -220,14 +230,13 @@ object PdfStreamWriter {
             raw
         }
 
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(30, 98), baos)
+        outputBuffer.reset()
+        scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(30, 98), outputBuffer)
         val width = scaled.width
         val height = scaled.height
         scaled.recycle() // Segera bebaskan memori bitmap halaman
 
-        return EncodedPageData(
-            jpegBytes = baos.toByteArray(),
+        return EncodedPageDims(
             width = width,
             height = height
         )

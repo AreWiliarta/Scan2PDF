@@ -2,6 +2,7 @@ package com.wiliarta.scan2pdf
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -37,6 +38,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.wiliarta.scan2pdf.data.DraftRepository
 import com.wiliarta.scan2pdf.domain.StorageHelper
 import com.wiliarta.scan2pdf.model.AppScreen
+import com.wiliarta.scan2pdf.ui.components.BitmapMemoryCache
 import com.wiliarta.scan2pdf.ui.components.CropCornerDialog
 import com.wiliarta.scan2pdf.ui.components.IosActionSheetDialog
 import com.wiliarta.scan2pdf.ui.components.IosActionSheetOption
@@ -51,6 +53,17 @@ import com.wiliarta.scan2pdf.viewmodel.ScannerViewModel
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            BitmapMemoryCache.clear()
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            BitmapMemoryCache.trimHalf()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

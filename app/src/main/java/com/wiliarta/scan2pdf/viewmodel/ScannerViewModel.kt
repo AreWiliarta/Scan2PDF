@@ -207,11 +207,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     val pageId = UUID.randomUUID().toString().take(8)
                     val importedFile = ImageOps.importUriToDraftFile(context, uri, pageId)
                     if (importedFile != null) {
-                        val bmp = android.graphics.BitmapFactory.decodeFile(importedFile.absolutePath)
-                        val detResult = bmp?.let { ImageOps.detectDocumentCornersResult(it) }
-                        bmp?.recycle()
+                        val detResult = ImageOps.detectDocumentCornersFromFile(importedFile.absolutePath)
                         val initialCorners = if (
-                            detResult != null &&
                             detResult.isDetected &&
                             ImageOps.isValidConvexQuad(detResult.corners)
                         ) {
@@ -461,11 +458,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 val photoUri = Uri.fromFile(photoFile)
                 val importedFile = ImageOps.importUriToDraftFile(context, photoUri, pageId)
                 if (importedFile != null) {
-                    val bmp = android.graphics.BitmapFactory.decodeFile(importedFile.absolutePath)
-                    val detResult = bmp?.let { ImageOps.detectDocumentCornersResult(it) }
-                    bmp?.recycle()
+                    val detResult = ImageOps.detectDocumentCornersFromFile(importedFile.absolutePath)
                     val finalCorners = if (
-                        detResult != null &&
                         detResult.isDetected &&
                         ImageOps.isValidConvexQuad(detResult.corners)
                     ) {

@@ -89,7 +89,11 @@ fun CropCornerDialog(
 
     val isValidQuad = remember(corners) { ImageOps.isValidConvexQuad(corners) }
 
-    val imageBitmap = rememberAsyncImageBitmap(filePath = page.sourcePath, inSampleSize = 1)
+    val imageBitmap = rememberAsyncImageBitmap(
+        filePath = page.sourcePath,
+        inSampleSize = 1,
+        maxDimensionPx = 1600
+    )
 
     val imageAspectRatio = remember(imageBitmap) {
         if (imageBitmap != null && imageBitmap.height > 0) {

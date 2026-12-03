@@ -575,7 +575,7 @@ private fun EditorMetaRow(
         ) {
             if (showPageCounter) {
                 MonoText(
-                    text = "HALAMAN $pageNumber DARI $pageCount",
+                    text = "HAL $pageNumber / $pageCount",
                     fontSize = 11.sp,
                     letterSpacing = 0.2.sp
                 )
@@ -585,7 +585,7 @@ private fun EditorMetaRow(
                 color = Color(0xFFEDE5D9)
             ) {
                 Text(
-                    text = "${if (paperFormat == PaperFormat.A4) "A4" else "Foto"} · ${if (marginMode == MarginMode.WITH_MARGIN) "Margin" else "Polos"}",
+                    text = "${paperFormat.label} · ${marginMode.label}",
                     fontFamily = IbmPlexMono,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -626,7 +626,11 @@ private fun FocusCanvas(
     marginMode: MarginMode,
     onOpenZoomPreviewClick: () -> Unit
 ) {
-    val bitmap = rememberAsyncImageBitmap(page?.processedPath, inSampleSize = 4)
+    val bitmap = rememberAsyncImageBitmap(
+        filePath = page?.processedPath,
+        inSampleSize = 2,
+        maxDimensionPx = 1280
+    )
     val aspect = if (paperFormat == PaperFormat.A4) {
         210f / 297f
     } else if (bitmap != null && bitmap.height > 0) {

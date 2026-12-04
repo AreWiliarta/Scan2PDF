@@ -1,45 +1,103 @@
-# Scan2PDF — Aplikasi Pemindai Dokumen & Konversi Citra ke PDF (Android Native)
+# Scan2PDF
 
-**Pengembang**: I Komang Are Wiliarta (NIM: 240030070 • Kelas: BA243)  
-**Arsitektur**: MVVM (*Model-View-ViewModel*) • Kotlin + Jetpack Compose (Material Design 3) • *100% Local-First (Offline)*
+Aplikasi Android *document scanner* dan konverter gambar ke PDF yang berjalan **100% *on-device* (*offline-first*)**, dibangun dengan Kotlin, Jetpack Compose, dan *streaming* PDF 1.4 *engine* buatan sendiri.
 
----
-
-## Fitur Utama (Sesuai Spesifikasi SKPL-F-001 s.d. SKPL-F-015)
-
-1. **Pemindaian Kamera Cerdas & Galeri (`SKPL-F-001` – `SKPL-F-003`)**
-   - Integrasi **Google ML Kit Document Scanner API** untuk deteksi tepi kertas otomatis dan koreksi perspektif.
-   - Impor multi-gambar dari galeri (`PhotoPicker`) dengan koreksi rotasi EXIF otomatis dan batas kuota **80 halaman**.
-   - Dilengkapi *fallback* pembuat lembar contoh otomatis saat diuji pada emulator tanpa kamera fisik.
-
-2. **Editor & Penataan Halaman (`SKPL-F-004` – `SKPL-F-008`)**
-   - Kisi halaman 2 kolom dengan penataan urutan halaman disertai umpan balik getaran (*Haptic Feedback*).
-   - **Rapikan Sudut 4-Titik** (`CropCornerDialog`) dengan validasi poligon konveks dan transformasi perspektif `Matrix.setPolyToPoly`.
-   - **Putar 90°** searah jarum jam dan **4 Filter Keterbacaan Cepat** (*Warna Cerah*, *Skala Abu-abu*, *Hitam & Putih*, dan *Asli*).
-   - Fitur **Urungkan (Undo)** hingga 10 aksi terakhir.
-
-3. **Kompilasi PDF 1.4 Mandiri & Pengaturan Mutu (`SKPL-F-010` – `SKPL-F-012`)**
-   - Mesin penulis biner PDF 1.4 streaming per halaman (`PdfStreamWriter`) hemat RAM (< 128 MB).
-   - 3 pilihan kualitas berkas: **Hemat (Kecil)**, **Seimbang (Optimal - Rekomendasi)**, dan **Tinggi (Cetak)**.
-   - Pilihan ukuran kertas (**A4** / **Ukuran Foto Asli**) dan margin (**Dengan Margin 4%** / **Tanpa Margin Full-Bleed**).
-
-4. **Persistensi Draf Atomik, Penyimpanan SAF, & Pratinjau (`SKPL-F-009`, `SKPL-F-013` – `SKPL-F-015`)**
-   - Penyimpanan draf aktif otomatis secara atomik dengan kartu **Draf Aktif** (3 thumbnail halaman pertama) di Beranda.
-   - Pemilihan folder penyimpanan via *Storage Access Framework* (SAF) dan penomoran nama berkas kembar otomatis `(2)`, `(3)`, dst.
-   - Pratinjau PDF interaktif dengan *Pinch-to-Zoom* hingga 4x (`PdfRenderer`) serta fitur Buka & Bagikan berkas (`FileProvider`).
+![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--35)-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
+![Version](https://img.shields.io/badge/Version-1.9.6-BC151D?style=flat-square)
+![Privacy](https://img.shields.io/badge/Network-No%20Internet%20Permission-0F8A5F?style=flat-square)
 
 ---
 
-## Cara Membuka dan Menjalankan Proyek
+## Tentang Proyek
 
-### Opsi 1: Menggunakan Android Studio (Lokal)
-1. Buka **Android Studio** (Ladybug / Koala atau versi terbaru).
-2. Pilih **Open** lalu arahkan ke folder:
-   `d:\Project\apps pdf scaner\Scan2PDF`
-3. Tunggu proses *Gradle Sync* selesai mengunduh dependensi.
-4. Klik tombol **Run 'app' (▶)** untuk menjalankan aplikasi di emulator atau ponsel Android fisik.
+**Scan2PDF** adalah aplikasi Android *native* untuk memindai dokumen fisik atau mengimpor foto dari galeri menjadi file PDF yang rapi dan ringan. Seluruh proses (deteksi tepi, *perspective crop*, filter gambar, hingga kompilasi PDF) dikerjakan langsung di perangkat tanpa izin `INTERNET` dan tanpa *cloud upload*.
 
-### Opsi 2: Build APK Otomatis via GitHub Actions (Tanpa Instal Android Studio)
-Proyek ini sudah dilengkapi workflow `.github/workflows/build-apk.yml`.
-1. Unggah (*push*) folder `Scan2PDF` ke repositori GitHub Anda.
-2. Buka tab **Actions** di GitHub, pilih workflow **Build Scan2PDF APK**, lalu unduh file `Scan2PDF-Debug-APK.zip` yang siap dipasang di ponsel Android.
+Aplikasi ini memakai arsitektur **MVVM** dengan **`StateFlow`**, memisahkan layer UI Jetpack Compose dari *image processing*, *PDF streaming*, dan *local persistence*.
+
+---
+
+## Highlight Teknis
+
+- **Custom PDF 1.4 Streaming Engine (`PdfStreamWriter`):** Menulis file PDF sesuai standar ISO 32000-1 halaman demi halaman memakai `/DCTDecode` JPEG stream dan satu buffer `ByteArrayOutputStream` yang dipakai ulang. Pendekatan ini menghindari duplikasi alokasi *byte array* saat mengekspor hingga 80 halaman.
+- **Hybrid Edge Detection (`ImageOps` + ML Kit):** Memakai Google ML Kit Document Scanner pada perangkat yang mendukung GMS (dengan flag `isPreCroppedByAi` agar tidak terjadi *double-crop*). Untuk impor galeri atau kamera sistem, aplikasi memakai detektor tepi *Outside-In* berbasis Kotlin murni, *perspective warp* (`Matrix.setPolyToPoly`), dan *pixel loupe* 2.8x.
+- **Optimasi RAM & Bitmap Pipeline (`BitmapMemoryCache`):** Menggunakan `LruCache` (maks. 24 MB), dekode `RGB_565` dengan *subsampling*, deteksi sudut beresolusi 240px (~0,1 MB dibanding ~17 MB resolusi penuh), *fallback retry* jika terjadi `OutOfMemoryError`, serta pembersihan cache otomatis lewat `ComponentCallbacks2.onTrimMemory()`.
+- **Security & Storage Hardening:** Tidak meminta izin `INTERNET`, menyetel `android:allowBackup="false"`, memakai AndroidX `AtomicFile` untuk penulisan JSON yang aman dari *crash*, opsi `FLAG_SECURE` untuk menyembunyikan pratinjau di *Recent Apps*, sanitasi nama file yang ketat, serta R8 *minification* dan *resource shrinking* pada *release build*.
+- **Edge-to-Edge & Cutout-Safe UI:** Memakai *in-window overlay* penuh (`BackHandler`, `statusBarsPadding`, `navigationBarsPadding`, `imePadding`), dukungan *display cutout* (`shortEdges`), dan batas `fontScale` (`0.95f..1.05f`) agar layout tetap konsisten di berbagai HP Android.
+
+---
+
+## Fitur Utama
+
+| Modul | Fitur |
+| :--- | :--- |
+| **Scan & Import** | Google ML Kit Document Scanner, *multi-image* Photo Picker (maks. 80 halaman/PDF), koreksi orientasi EXIF otomatis, dan *fallback* Kamera Sistem untuk perangkat non-GMS. |
+| **Page Editor** | Tampilan Fokus dan Grid 2 kolom, 4 filter (*Asli*, *Warna*, *Abu-abu*, *Hitam putih*) + *Terapkan ke semua*, putar 90°, *4-corner crop* dengan kaca pembesar, atur urutan halaman, dan *Undo* 10 langkah yang *thread-safe*. |
+| **Export & Layout** | 3 preset kualitas (*Hemat*, *Seimbang*, *Tinggi*), format kertas (*A4* / *Sesuai foto*), pengaturan margin (*Dengan margin* / *Tanpa margin*), pemilihan folder SAF yang persisten, serta penomoran otomatis untuk nama ganda (`(2)`, `(3)`). |
+| **Library & Preview** | *Interactive PDF preview* berbasis `PdfRenderer` (*pinch/double-tap zoom* hingga 4x), pencarian file, penanda *Penting*, filter waktu, ubah nama/hapus/bagikan lewat `FileProvider`, dan pembersih cache serta file sementara. |
+
+---
+
+## Arsitektur & Struktur Proyek
+
+```text
+Scan2PDF/
+├── .github/workflows/
+│   └── build-apk.yml                # GitHub Actions CI untuk build APK otomatis
+└── app/src/
+    ├── main/java/com/wiliarta/scan2pdf/
+    │   ├── MainActivity.kt          # Edge-to-edge host, launcher ML Kit/SAF, FLAG_SECURE, onTrimMemory
+    │   ├── model/
+    │   │   └── ScanModels.kt        # Data model immutable untuk UI, export config, & preferences
+    │   ├── data/
+    │   │   └── DraftRepository.kt   # AtomicFile persistence untuk draft, preferences, & history
+    │   ├── domain/
+    │   │   ├── ImageOps.kt          # Subsampled decode, EXIF, Outside-In edge detect, warp, & filter
+    │   │   ├── PdfStreamWriter.kt   # Streaming PDF 1.4 writer (/DCTDecode + XRef)
+    │   │   └── StorageHelper.kt     # Sanitasi nama file, export SAF/MediaStore, & FileProvider
+    │   ├── viewmodel/
+    │   │   └── ScannerViewModel.kt  # StateFlow orchestration, serialized edit job, & orphan cleanup
+    │   └── ui/
+    │       ├── components/          # AsyncBitmapLoader (LruCache), CropCornerDialog, PdfPreviewModal, dll.
+    │       ├── screens/             # HomeScreen (Dokumen + Pengaturan), EditorScreen, ExportScreen, SuccessScreen
+    │       └── theme/               # Color, Shape, Typography, & clamped Density theme
+    └── test/java/com/wiliarta/scan2pdf/
+        └── Scan2PdfCoreTest.kt      # 26 unit test JUnit 4 (sanitasi, geometri 4-sudut, edge detect, invarian)
+```
+
+---
+
+## Tech Stack
+
+- **Language & Concurrency:** Kotlin, Kotlin Coroutines, `StateFlow`
+- **UI:** Jetpack Compose, Material 3
+- **Scanning & Imaging:** Google ML Kit Document Scanner API, Android `BitmapFactory` (`RGB_565`), `Matrix.setPolyToPoly`, `ColorMatrix`, AndroidX `ExifInterface`
+- **PDF & Storage:** Custom `PdfStreamWriter` (PDF 1.4), Android `PdfRenderer`, Storage Access Framework (`DocumentFile`), `MediaStore`, `FileProvider`, AndroidX `AtomicFile`
+- **Testing & CI:** JUnit 4 (`Scan2PdfCoreTest`), Gradle 8.9, GitHub Actions
+
+---
+
+## Cara Build & Menjalankan
+
+### Build Lokal
+1. Clone repository ini:
+   ```bash
+   git clone https://github.com/AreWiliarta/Scan2PDF.git
+   cd Scan2PDF
+   ```
+2. Buka di **Android Studio** (JDK 17, Android SDK 35) atau jalankan lewat terminal:
+   ```bash
+   ./gradlew testDebugUnitTest assembleDebug
+   ```
+3. Hasil APK tersedia di `app/build/outputs/apk/debug/app-debug.apk`.
+
+### CI Build (GitHub Actions)
+Setiap push ke branch `main` akan menjalankan workflow [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) dan menghasilkan artifact `Scan2PDF-Debug-APK` di tab **Actions**.
+
+---
+
+## Developer
+
+**I Komang Are Wiliarta**  
+GitHub: [@AreWiliarta](https://github.com/AreWiliarta)

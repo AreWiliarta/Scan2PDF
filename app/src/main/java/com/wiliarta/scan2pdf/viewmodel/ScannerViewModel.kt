@@ -891,13 +891,33 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val renamedFile = StorageHelper.renameLocalPdfFile(doc.filePath, desiredNewName)
             if (renamedFile != null) {
-                StorageHelper.renameExternalPdf(context, doc.contentUriString, renamedFile.name)
+                val externalResult = StorageHelper.renameExternalPdf(
+                    context = context,
+                    contentUriString = doc.contentUriString,
+                    newFileName = renamedFile.name
+                )
                 val updated = repository.renameRecentDocument(
                     docId = doc.id,
                     newFileName = renamedFile.name,
-                    newFilePath = renamedFile.absolutePath
+                    newFilePath = renamedFile.absolutePath,
+                    newContentUriString = externalResult.updatedUriString
                 )
-                _uiState.update { it.copy(recentDocuments = updated) }
+                _uiState.update { state ->
+                    state.copy(
+                        recentDocuments = updated,
+                        lastExportResult = state.lastExportResult?.let { last ->
+                            if (last.localFilePath == doc.filePath) {
+                                last.copy(
+                                    fileName = renamedFile.name,
+                                    localFilePath = renamedFile.absolutePath,
+                                    safUriString = externalResult.updatedUriString ?: last.safUriString
+                                )
+                            } else {
+                                last
+                            }
+                        }
+                    )
+                }
             }
         }
     }

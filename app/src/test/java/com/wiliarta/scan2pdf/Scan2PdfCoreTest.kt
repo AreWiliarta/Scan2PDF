@@ -517,4 +517,34 @@ class Scan2PdfCoreTest {
         )
         assertTrue(exportRes.externalSaveFailed)
     }
+
+    @Test
+    fun testRenameLocalPdfFile_renamesAndResolvesCollisions() {
+        val dir = tempFolder.newFolder("rename_exports")
+        val originalFile = File(dir, "dokumen-12-04-2026.pdf").apply {
+            writeText("dummy pdf content")
+        }
+
+        val renamedFile = StorageHelper.renameLocalPdfFile(
+            oldPath = originalFile.absolutePath,
+            desiredNewName = "Laporan_Akhir"
+        )
+        assertNotNull("Renamed file should not be null", renamedFile)
+        assertEquals("Laporan_Akhir.pdf", renamedFile?.name)
+        assertFalse("Old file path must no longer exist", originalFile.exists())
+        assertTrue("New renamed file must exist", renamedFile!!.exists())
+
+        // Siapkan file kedua lalu rename ke nama yang sama -> harus menjadi "Laporan_Akhir (2).pdf"
+        val secondFile = File(dir, "dokumen-lain.pdf").apply {
+            writeText("another pdf")
+        }
+        val collisionRenamed = StorageHelper.renameLocalPdfFile(
+            oldPath = secondFile.absolutePath,
+            desiredNewName = "Laporan_Akhir.pdf"
+        )
+        assertNotNull("Collision rename should succeed", collisionRenamed)
+        assertEquals("Laporan_Akhir (2).pdf", collisionRenamed?.name)
+        assertFalse("Second old file must no longer exist", secondFile.exists())
+        assertTrue("Collision renamed file must exist", collisionRenamed!!.exists())
+    }
 }

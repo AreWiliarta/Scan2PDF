@@ -12,8 +12,8 @@ android {
         applicationId = "com.wiliarta.scan2pdf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.9.6"
+        versionCode = 15
+        versionName = "1.9.7"
 
         vectorDrawables {
             useSupportLibrary = true

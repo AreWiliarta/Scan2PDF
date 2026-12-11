@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -19,6 +20,11 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class ExternalRenameResult(
+    val success: Boolean,
+    val updatedUriString: String? = null
+)
 
 /**
  * Modul Penyimpanan & Integrasi Sistem (StorageHelper)
@@ -118,24 +124,52 @@ object StorageHelper {
     }
 
     /**
-     * Mengubah nama salinan file PDF eksternal (SAF / MediaStore) secara best-effort
+     * Mengubah nama salinan file PDF eksternal (SAF / MediaStore) secara terpisah dan aman
      */
-    fun renameExternalPdf(context: Context, contentUriString: String?, newFileName: String) {
-        if (contentUriString.isNullOrBlank()) return
-        try {
-            val uri = Uri.parse(contentUriString)
-            val docFile = DocumentFile.fromSingleUri(context, uri)
-            if (docFile != null && docFile.renameTo(newFileName)) {
-                return
+    fun renameExternalPdf(
+        context: Context,
+        contentUriString: String?,
+        newFileName: String
+    ): ExternalRenameResult {
+        if (contentUriString.isNullOrBlank()) return ExternalRenameResult(false, null)
+        val uri = Uri.parse(contentUriString)
+
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            try {
+                val renamedUri = DocumentsContract.renameDocument(
+                    context.contentResolver,
+                    uri,
+                    newFileName
+                )
+                if (renamedUri != null) {
+                    return ExternalRenameResult(true, renamedUri.toString())
+                }
+            } catch (_: Exception) {
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+
+            try {
+                val docFile = DocumentFile.fromSingleUri(context, uri)
+                if (docFile != null && docFile.renameTo(newFileName)) {
+                    return ExternalRenameResult(true, docFile.uri.toString())
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
                 }
-                context.contentResolver.update(uri, values, null, null)
+                val rows = context.contentResolver.update(uri, values, null, null)
+                if (rows > 0) {
+                    return ExternalRenameResult(true, uri.toString())
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
+
+        return ExternalRenameResult(false, null)
     }
 
     /**
@@ -143,12 +177,19 @@ object StorageHelper {
      */
     fun deleteExternalPdf(context: Context, contentUriString: String?) {
         if (contentUriString.isNullOrBlank()) return
-        try {
-            val uri = Uri.parse(contentUriString)
-            val docFile = DocumentFile.fromSingleUri(context, uri)
-            if (docFile != null && docFile.delete()) {
-                return
+        val uri = Uri.parse(contentUriString)
+
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            try {
+                val docFile = DocumentFile.fromSingleUri(context, uri)
+                if (docFile != null && docFile.delete()) {
+                    return
+                }
+            } catch (_: Exception) {
             }
+        }
+
+        try {
             context.contentResolver.delete(uri, null, null)
         } catch (_: Exception) {
         }

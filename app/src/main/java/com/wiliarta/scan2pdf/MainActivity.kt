@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,6 +45,7 @@ import com.wiliarta.scan2pdf.ui.components.BitmapMemoryCache
 import com.wiliarta.scan2pdf.ui.components.CropCornerDialog
 import com.wiliarta.scan2pdf.ui.components.IosActionSheetDialog
 import com.wiliarta.scan2pdf.ui.components.IosActionSheetOption
+import com.wiliarta.scan2pdf.ui.components.IosConfirmAlertDialog
 import com.wiliarta.scan2pdf.ui.components.PdfPreviewModal
 import com.wiliarta.scan2pdf.ui.components.ScannerFallbackDialog
 import com.wiliarta.scan2pdf.ui.screens.EditorScreen
@@ -94,6 +98,10 @@ class MainActivity : ComponentActivity() {
                 var showScannerFallbackDialog by remember { mutableStateOf(false) }
                 var replaceDraftOnNextAcquire by remember { mutableStateOf(false) }
                 var pendingSourceChoice by remember { mutableStateOf<String?>(null) }
+                var pendingScanIgnoreDraftCount by remember { mutableStateOf(false) }
+                var pendingSystemCameraRetry by remember { mutableStateOf(false) }
+                var showCameraPermissionDeniedDialog by remember { mutableStateOf(false) }
+                var cameraPermissionPermanentlyDenied by remember { mutableStateOf(false) }
 
                 // 1. Peluncur Google ML Kit Document Scanner AI (On-Device)
                 val mlKitScannerLauncher = rememberLauncherForActivityResult(
@@ -147,11 +155,14 @@ class MainActivity : ComponentActivity() {
                     if (isGranted) {
                         launchSystemCameraInternal()
                     } else {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Izin kamera dibutuhkan untuk kamera sistem.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        replaceDraftOnNextAcquire = false
+                        pendingSystemCameraRetry = true
+                        cameraPermissionPermanentlyDenied =
+                            !ActivityCompat.shouldShowRequestPermissionRationale(
+                                this@MainActivity,
+                                Manifest.permission.CAMERA
+                            )
+                        showCameraPermissionDeniedDialog = true
                     }
                 }
 
@@ -196,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Fungsi pemicu pemindai dokumen AI resmi Google ML Kit
-                fun launchDocumentScanner(ignoreExistingDraftCount: Boolean = false) {
+                fun launchDocumentScannerInternal(ignoreExistingDraftCount: Boolean = false) {
                     val remainingCapacity = if (ignoreExistingDraftCount) {
                         DraftRepository.MAX_PAGES_LIMIT
                     } else {
@@ -232,6 +243,51 @@ class MainActivity : ComponentActivity() {
                             }
                     } catch (_: Exception) {
                         showScannerFallbackDialog = true
+                    }
+                }
+
+                val scannerCameraPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { isGranted ->
+                    if (isGranted) {
+                        launchDocumentScannerInternal(pendingScanIgnoreDraftCount)
+                    } else {
+                        replaceDraftOnNextAcquire = false
+                        pendingSystemCameraRetry = false
+                        cameraPermissionPermanentlyDenied =
+                            !ActivityCompat.shouldShowRequestPermissionRationale(
+                                this@MainActivity,
+                                Manifest.permission.CAMERA
+                            )
+                        showCameraPermissionDeniedDialog = true
+                    }
+                }
+
+                fun launchDocumentScanner(ignoreExistingDraftCount: Boolean = false) {
+                    val remainingCapacity = if (ignoreExistingDraftCount) {
+                        DraftRepository.MAX_PAGES_LIMIT
+                    } else {
+                        (DraftRepository.MAX_PAGES_LIMIT - uiState.pages.size).coerceAtLeast(0)
+                    }
+                    if (remainingCapacity <= 0) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            ScannerViewModel.MAX_PAGES_MESSAGE,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        replaceDraftOnNextAcquire = false
+                        return
+                    }
+
+                    val hasCamPermission = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasCamPermission) {
+                        launchDocumentScannerInternal(ignoreExistingDraftCount)
+                    } else {
+                        pendingScanIgnoreDraftCount = ignoreExistingDraftCount
+                        scannerCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                 }
 
@@ -437,6 +493,41 @@ class MainActivity : ComponentActivity() {
                         onPickGalleryClick = { launchGalleryPicker() },
                         onSystemCameraClick = { launchSystemCamera() },
                         onDismiss = { showScannerFallbackDialog = false }
+                    )
+                }
+
+                // Modal Dialog Arahan Izin Kamera (TC-17)
+                if (showCameraPermissionDeniedDialog) {
+                    IosConfirmAlertDialog(
+                        title = "Izin kamera diperlukan",
+                        message = if (cameraPermissionPermanentlyDenied) {
+                            "Izin kamera ditolak. Aktifkan izin kamera melalui Pengaturan aplikasi agar pemindaian dokumen dapat digunakan."
+                        } else {
+                            "Izinkan akses kamera agar Scan2PDF dapat memindai dokumen. Impor dari galeri tetap dapat digunakan."
+                        },
+                        confirmText = if (cameraPermissionPermanentlyDenied) "Buka pengaturan" else "Izinkan",
+                        cancelText = "Tutup",
+                        isDestructive = false,
+                        onConfirm = {
+                            if (cameraPermissionPermanentlyDenied) {
+                                try {
+                                    startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", packageName, null)
+                                        )
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            } else {
+                                if (pendingSystemCameraRetry) {
+                                    systemCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                } else {
+                                    scannerCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                        },
+                        onDismiss = { showCameraPermissionDeniedDialog = false }
                     )
                 }
 

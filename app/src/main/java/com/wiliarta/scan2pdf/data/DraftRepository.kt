@@ -186,9 +186,9 @@ class DraftRepository(private val context: Context) {
     }
 
     /**
-     * Memuat daftar maksimal 30 dokumen terbaru (hanya dokumen yang berkasnya masih ada)
+     * Membaca seluruh daftar dokumen terbaru dari JSON tanpa memfilter keberadaan berkas
      */
-    fun loadRecentDocuments(): List<RecentDocument> {
+    private fun loadRecentDocumentsRaw(): List<RecentDocument> {
         if (!recentFile.exists()) return emptyList()
         return try {
             val arr = JSONArray(recentFile.readText())
@@ -197,25 +197,33 @@ class DraftRepository(private val context: Context) {
                 val obj = arr.getJSONObject(i)
                 val filePath = obj.getString("filePath")
                 val file = File(filePath)
-                if (file.exists()) {
-                    list.add(
-                        RecentDocument(
-                            id = obj.getString("id"),
-                            fileName = obj.getString("fileName"),
-                            filePath = filePath,
-                            contentUriString = obj.optString("contentUriString", "").takeIf { it.isNotEmpty() },
-                            fileSizeBytes = file.length().takeIf { it > 0L } ?: obj.optLong("fileSizeBytes", 0L),
-                            pageCount = obj.optInt("pageCount", 1),
-                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
-                            isImportant = obj.optBoolean("isImportant", false)
-                        )
+                list.add(
+                    RecentDocument(
+                        id = obj.getString("id"),
+                        fileName = obj.getString("fileName"),
+                        filePath = filePath,
+                        contentUriString = obj.optString("contentUriString", "").takeIf { it.isNotEmpty() },
+                        fileSizeBytes = file.takeIf { it.exists() }?.length()?.takeIf { it > 0L }
+                            ?: obj.optLong("fileSizeBytes", 0L),
+                        pageCount = obj.optInt("pageCount", 1),
+                        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                        isImportant = obj.optBoolean("isImportant", false)
                     )
-                }
+                )
             }
-            list.take(MAX_RECENT_DOCS)
+            list
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Memuat daftar maksimal 30 dokumen terbaru (hanya dokumen yang berkasnya masih ada)
+     */
+    fun loadRecentDocuments(): List<RecentDocument> {
+        return loadRecentDocumentsRaw()
+            .filter { File(it.filePath).exists() }
+            .take(MAX_RECENT_DOCS)
     }
 
     /**
@@ -243,14 +251,26 @@ class DraftRepository(private val context: Context) {
         return updated
     }
 
-    fun renameRecentDocument(docId: String, newFileName: String, newFilePath: String): List<RecentDocument> {
-        val updated = loadRecentDocuments().map { doc ->
-            if (doc.id == docId) {
-                doc.copy(fileName = newFileName, filePath = newFilePath)
-            } else {
-                doc
+    fun renameRecentDocument(
+        docId: String,
+        newFileName: String,
+        newFilePath: String,
+        newContentUriString: String? = null
+    ): List<RecentDocument> {
+        val updated = loadRecentDocumentsRaw()
+            .map { doc ->
+                if (doc.id == docId) {
+                    doc.copy(
+                        fileName = newFileName,
+                        filePath = newFilePath,
+                        contentUriString = newContentUriString ?: doc.contentUriString
+                    )
+                } else {
+                    doc
+                }
             }
-        }
+            .filter { File(it.filePath).exists() }
+            .take(MAX_RECENT_DOCS)
         saveRecentDocumentsAtomic(updated)
         return updated
     }

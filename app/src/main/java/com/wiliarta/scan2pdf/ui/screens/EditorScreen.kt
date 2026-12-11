@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +30,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.outlined.CropOriginal
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,8 +57,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,11 +72,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -287,14 +299,18 @@ fun EditorScreen(
                     FilmStrip(
                         pages = pages,
                         selectedPageId = selectedPage?.id,
+                        selectedPageIndex = selectedPageIndex,
                         onSelectPage = onSelectPage,
+                        onMovePage = onMovePage,
                         onAddPageClick = { showAddSourceSheet = true }
                     )
                     EditorToolbar(
                         showCrop = selectedPage?.isPreCroppedByAi != true,
+                        showReorder = pages.size > 1,
                         onOpenCropClick = onOpenCropClick,
                         onRotate90Click = onRotate90Click,
                         onOpenLayoutClick = { showLayoutSheet = true },
+                        onToggleReorderClick = { isFocusedViewMode = false },
                         onDeleteClick = {
                             if (selectedPage != null) {
                                 requestDeletePage(selectedPage.id, selectedPageIndex + 1)
@@ -311,7 +327,7 @@ fun EditorScreen(
                 ) {
                     HorizontalDivider(color = Hairline, thickness = 1.dp)
                     Text(
-                        text = "Ketuk untuk edit, pakai panah untuk ubah urutan.",
+                        text = "Tahan & geser atau pakai panah untuk ubah urutan.",
                         fontFamily = IbmPlexMono,
                         fontSize = 11.sp,
                         color = MutedInk,
@@ -712,7 +728,15 @@ private fun PageGrid(
     onMovePage: (Int, Int) -> Unit,
     onAddPageClick: () -> Unit
 ) {
+    val gridState = rememberLazyGridState()
+    var draggingPageId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    val currentPages by rememberUpdatedState(pages)
+    val currentOnMovePage by rememberUpdatedState(onMovePage)
+    val haptics = LocalHapticFeedback.current
+
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(2),
         modifier = Modifier
             .fillMaxSize()
@@ -725,16 +749,73 @@ private fun PageGrid(
             key = { _, page -> page.id }
         ) { index, page ->
             val isSelected = page.id == selectedPageId
+            val isDragging = draggingPageId == page.id
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(if (isDragging) 1f else 0f)
+                    .graphicsLayer {
+                        if (isDragging) {
+                            translationX = dragOffset.x
+                            translationY = dragOffset.y
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                        }
+                    }
                     .clip(RoundedCornerShape(4.dp))
                     .background(PaperSurface)
                     .border(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) Crimson else Hairline,
+                        width = if (isSelected || isDragging) 1.5.dp else 1.dp,
+                        color = if (isSelected || isDragging) Crimson else Hairline,
                         shape = RoundedCornerShape(4.dp)
                     )
+                    .pointerInput(page.id) {
+                        var virtualIndex = -1
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                val idx = currentPages.indexOfFirst { it.id == page.id }
+                                if (idx >= 0) {
+                                    virtualIndex = idx
+                                    draggingPageId = page.id
+                                    dragOffset = Offset.Zero
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (virtualIndex !in currentPages.indices) return@detectDragGesturesAfterLongPress
+                                dragOffset += dragAmount
+                                val draggedInfo = gridState.layoutInfo.visibleItemsInfo
+                                    .find { it.index == virtualIndex } ?: return@detectDragGesturesAfterLongPress
+                                val centerX = draggedInfo.offset.x + draggedInfo.size.width / 2f + dragOffset.x
+                                val centerY = draggedInfo.offset.y + draggedInfo.size.height / 2f + dragOffset.y
+                                val targetInfo = gridState.layoutInfo.visibleItemsInfo.find { info ->
+                                    info.index in currentPages.indices &&
+                                        info.index != virtualIndex &&
+                                        centerX in info.offset.x.toFloat()..(info.offset.x + info.size.width).toFloat() &&
+                                        centerY in info.offset.y.toFloat()..(info.offset.y + info.size.height).toFloat()
+                                }
+                                if (targetInfo != null) {
+                                    val dx = (targetInfo.offset.x - draggedInfo.offset.x).toFloat()
+                                    val dy = (targetInfo.offset.y - draggedInfo.offset.y).toFloat()
+                                    currentOnMovePage(virtualIndex, targetInfo.index)
+                                    virtualIndex = targetInfo.index
+                                    dragOffset = Offset(dragOffset.x - dx, dragOffset.y - dy)
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                draggingPageId = null
+                                dragOffset = Offset.Zero
+                                virtualIndex = -1
+                            },
+                            onDragCancel = {
+                                draggingPageId = null
+                                dragOffset = Offset.Zero
+                                virtualIndex = -1
+                            }
+                        )
+                    }
                     .clickable { onSelectPage(page) }
                     .padding(5.dp)
             ) {
@@ -784,7 +865,7 @@ private fun PageGrid(
             }
         }
 
-        item {
+        item(key = "add_page") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -833,11 +914,13 @@ private fun PageGrid(
 private fun MoveArrow(
     text: String,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    widthDp: Dp = 30.dp,
+    heightDp: Dp = 30.dp
 ) {
     Box(
         modifier = Modifier
-            .size(24.dp)
+            .size(width = widthDp, height = heightDp)
             .clip(RoundedCornerShape(4.dp))
             .background(PaperSurface.copy(alpha = if (enabled) 0.92f else 0.5f))
             .border(1.dp, Hairline, RoundedCornerShape(4.dp))
@@ -847,7 +930,7 @@ private fun MoveArrow(
         Text(
             text = text,
             fontFamily = PlusJakartaSans,
-            fontSize = 14.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             color = if (enabled) InkSecondary else MutedInk.copy(alpha = 0.35f),
             modifier = Modifier.padding(bottom = 1.dp)
@@ -863,67 +946,173 @@ private fun MoveArrow(
 private fun FilmStrip(
     pages: List<ScannedPage>,
     selectedPageId: String?,
+    selectedPageIndex: Int,
     onSelectPage: (String) -> Unit,
+    onMovePage: (Int, Int) -> Unit,
     onAddPageClick: () -> Unit
 ) {
+    var draggingPageId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val currentPages by rememberUpdatedState(pages)
+    val currentOnMovePage by rememberUpdatedState(onMovePage)
+    val haptics = LocalHapticFeedback.current
+    val stepThresholdPx = with(LocalDensity.current) { 45.dp.toPx() }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalDivider(color = Hairline, thickness = 1.dp)
-        LazyRow(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PaperSurface)
-                .padding(vertical = 7.dp),
-            contentPadding = PaddingValues(horizontal = 11.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                .background(PaperSurface),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(pages) { page ->
-                val isSelected = page.id == selectedPageId
-                Box(
-                    modifier = Modifier
-                        .size(width = 33.dp, height = 43.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .border(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) Crimson else Hairline,
-                            shape = RoundedCornerShape(2.dp)
+            LazyRow(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 7.dp),
+                contentPadding = PaddingValues(horizontal = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(
+                    items = pages,
+                    key = { _, page -> page.id }
+                ) { index, page ->
+                    val isSelected = page.id == selectedPageId
+                    val isDragging = draggingPageId == page.id
+                    Box(
+                        modifier = Modifier
+                            .size(width = 38.dp, height = 48.dp)
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                if (isDragging) {
+                                    translationX = dragOffsetX
+                                    scaleX = 1.08f
+                                    scaleY = 1.08f
+                                }
+                            }
+                            .clip(RoundedCornerShape(3.dp))
+                            .border(
+                                width = if (isSelected || isDragging) 1.5.dp else 1.dp,
+                                color = if (isSelected || isDragging) Crimson else Hairline,
+                                shape = RoundedCornerShape(3.dp)
+                            )
+                            .padding(1.dp)
+                            .pointerInput(page.id) {
+                                var virtualIndex = -1
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        val idx = currentPages.indexOfFirst { it.id == page.id }
+                                        if (idx >= 0) {
+                                            virtualIndex = idx
+                                            draggingPageId = page.id
+                                            dragOffsetX = 0f
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        if (virtualIndex !in currentPages.indices) return@detectDragGesturesAfterLongPress
+                                        dragOffsetX += dragAmount.x
+                                        if (dragOffsetX > stepThresholdPx && virtualIndex < currentPages.lastIndex) {
+                                            currentOnMovePage(virtualIndex, virtualIndex + 1)
+                                            virtualIndex++
+                                            dragOffsetX -= stepThresholdPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (dragOffsetX < -stepThresholdPx && virtualIndex > 0) {
+                                            currentOnMovePage(virtualIndex, virtualIndex - 1)
+                                            virtualIndex--
+                                            dragOffsetX += stepThresholdPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        draggingPageId = null
+                                        dragOffsetX = 0f
+                                        virtualIndex = -1
+                                    },
+                                    onDragCancel = {
+                                        draggingPageId = null
+                                        dragOffsetX = 0f
+                                        virtualIndex = -1
+                                    }
+                                )
+                            }
+                            .clickable { onSelectPage(page.id) }
+                    ) {
+                        PageThumbnail(
+                            filePath = page.processedPath,
+                            modifier = Modifier.fillMaxSize(),
+                            inSampleSize = 8
                         )
-                        .padding(1.dp)
-                        .clickable { onSelectPage(page.id) }
-                ) {
-                    PageThumbnail(
-                        filePath = page.processedPath,
-                        modifier = Modifier.fillMaxSize(),
-                        inSampleSize = 8
-                    )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (isSelected) Crimson else Ink.copy(alpha = 0.85f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "${index + 1}",
+                                fontFamily = IbmPlexMono,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                item(key = "add_page_strip") {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 38.dp, height = 48.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .drawBehind {
+                                drawRoundRect(
+                                    color = HairlineStrong,
+                                    cornerRadius = CornerRadius(3.dp.toPx()),
+                                    style = Stroke(
+                                        width = 1.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            floatArrayOf(4.dp.toPx(), 3.dp.toPx())
+                                        )
+                                    )
+                                )
+                            }
+                            .clickable { onAddPageClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Tambah halaman",
+                            tint = MutedInk,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
-            item {
-                Box(
-                    modifier = Modifier
-                        .size(width = 33.dp, height = 43.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .drawBehind {
-                            drawRoundRect(
-                                color = HairlineStrong,
-                                cornerRadius = CornerRadius(2.dp.toPx()),
-                                style = Stroke(
-                                    width = 1.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(
-                                        floatArrayOf(4.dp.toPx(), 3.dp.toPx())
-                                    )
-                                )
-                            )
-                        }
-                        .clickable { onAddPageClick() },
-                    contentAlignment = Alignment.Center
+            if (pages.size > 1) {
+                Row(
+                    modifier = Modifier.padding(end = 11.dp, start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Tambah halaman",
-                        tint = MutedInk,
-                        modifier = Modifier.size(14.dp)
+                    MoveArrow(
+                        text = "‹",
+                        enabled = selectedPageIndex > 0,
+                        onClick = { onMovePage(selectedPageIndex, selectedPageIndex - 1) },
+                        widthDp = 30.dp,
+                        heightDp = 36.dp
+                    )
+                    MoveArrow(
+                        text = "›",
+                        enabled = selectedPageIndex < pages.lastIndex,
+                        onClick = { onMovePage(selectedPageIndex, selectedPageIndex + 1) },
+                        widthDp = 30.dp,
+                        heightDp = 36.dp
                     )
                 }
             }
@@ -934,9 +1123,11 @@ private fun FilmStrip(
 @Composable
 private fun EditorToolbar(
     showCrop: Boolean,
+    showReorder: Boolean,
     onOpenCropClick: () -> Unit,
     onRotate90Click: () -> Unit,
     onOpenLayoutClick: () -> Unit,
+    onToggleReorderClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -963,6 +1154,14 @@ private fun EditorToolbar(
                 onClick = onRotate90Click,
                 modifier = Modifier.weight(1f)
             )
+            if (showReorder) {
+                EditorTool(
+                    label = "Urutkan",
+                    icon = Icons.Outlined.SwapHoriz,
+                    onClick = onToggleReorderClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             EditorTool(
                 label = "Tata letak",
                 icon = Icons.Outlined.Tune,

@@ -207,19 +207,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     val pageId = UUID.randomUUID().toString().take(8)
                     val importedFile = ImageOps.importUriToDraftFile(context, uri, pageId)
                     if (importedFile != null) {
-                        val detResult = ImageOps.detectDocumentCornersFromFile(importedFile.absolutePath)
-                        val initialCorners = if (
-                            detResult.isDetected &&
-                            ImageOps.isValidConvexQuad(detResult.corners)
-                        ) {
-                            detResult.corners
-                        } else {
-                            ScannedPage.fullCorners()
-                        }
-
-                        val needsRender = !ImageOps.isUncroppedCorners(initialCorners) ||
-                            defaultFilter != FilterMode.ORIGINAL
-                        val processedPath = if (needsRender) {
+                        val initialCorners = ScannedPage.fullCorners()
+                        val processedPath = if (defaultFilter != FilterMode.ORIGINAL) {
                             ImageOps.renderProcessedPage(
                                 context = context,
                                 pageId = pageId,

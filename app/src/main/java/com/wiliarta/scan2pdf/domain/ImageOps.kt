@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -287,7 +288,20 @@ object ImageOps {
                 (detected[3].x * detected[0].y - detected[0].x * detected[3].y)
         )
 
-        return if (area in 0.12f..0.95f) {
+        if (area !in 0.12f..0.95f) {
+            return fallback
+        }
+
+        // Tolak poligon trapesium terlalu timpang agar kamera sistem tidak merusak rasio gambar
+        val topW = hypot(detected[1].x - detected[0].x, detected[1].y - detected[0].y)
+        val botW = hypot(detected[2].x - detected[3].x, detected[2].y - detected[3].y)
+        val leftH = hypot(detected[3].x - detected[0].x, detected[3].y - detected[0].y)
+        val rightH = hypot(detected[2].x - detected[1].x, detected[2].y - detected[1].y)
+
+        val widthRatio = if (max(topW, botW) > 1e-4f) min(topW, botW) / max(topW, botW) else 0f
+        val heightRatio = if (max(leftH, rightH) > 1e-4f) min(leftH, rightH) / max(leftH, rightH) else 0f
+
+        return if (widthRatio >= 0.55f && heightRatio >= 0.55f) {
             CornerDetectionResult(detected, isDetected = true)
         } else {
             fallback

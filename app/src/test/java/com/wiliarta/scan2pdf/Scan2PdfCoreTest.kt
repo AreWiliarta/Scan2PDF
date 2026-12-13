@@ -547,4 +547,17 @@ class Scan2PdfCoreTest {
         assertFalse("Second old file must no longer exist", secondFile.exists())
         assertTrue("Collision renamed file must exist", collisionRenamed!!.exists())
     }
+
+    @Test
+    fun testFullCorners_areUncroppedAndPreserveOriginalAspect() {
+        val full = ScannedPage.fullCorners()
+        assertTrue("fullCorners must be treated as uncropped", ImageOps.isUncroppedCorners(full))
+        assertTrue("fullCorners must remain a valid convex quad", ImageOps.isValidConvexQuad(full))
+
+        val portraitAspect = ImageOps.computeEditorSheetAspectRatio(PaperFormat.PHOTO, 1080, 1920)
+        assertEquals(1080f / 1920f, portraitAspect, 0.001f)
+
+        val landscapeAspect = ImageOps.computeEditorSheetAspectRatio(PaperFormat.PHOTO, 1920, 1080)
+        assertEquals(1920f / 1080f, landscapeAspect, 0.001f)
+    }
 }

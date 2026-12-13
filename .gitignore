@@ -11,3 +11,11 @@ local.properties
 app/build/
 
 .kotlin/
+
+# Local AI & sensitive files
+.agents/
+GEMINI.md
+*.jks
+*.keystore
+.env
+
